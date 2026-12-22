@@ -1,0 +1,93 @@
+#pragma once
+#include <string>
+
+namespace footer {
+constexpr char menu[] = R"sqf(call {
+@MENU_SQF@
+11
+})sqf";
+constexpr char field[] = R"sqf(call {
+@FIELD_SQF@
+12
+})sqf";
+
+inline bool installed{};
+inline bool ownsLabel{};
+inline bool busy{};
+inline ULONGLONG nextUpdate{};
+
+inline void trace(const char* message) {
+    static std::string last;
+    if (last == message) return;
+    last = message;
+    wchar_t path[MAX_PATH]{};
+    DWORD n = GetTempPathW(MAX_PATH, path);
+    if (!n || n >= MAX_PATH-32) return;
+    wcscat_s(path, L"CHCoordNative.log");
+    FILE* fp{};
+    if (!_wfopen_s(&fp, path, L"a")) {
+        std::fprintf(fp, "PID=%lu %s\n", GetCurrentProcessId(), message);
+        std::fclose(fp);
+    }
+}
+
+inline bool execute(const char* code, char (&out)[512]) {
+    auto* script = Gears::API::ScriptAPIv3();
+    int32_t size = sizeof(out)-1, error = -1;
+    out[0] = 0;
+    if (!script) return false;
+    const auto status = script->ExecuteSQF(code, out, &size, &error);
+    if (status == kAPIResult_GeneralSuccess) return true;
+    char description[640]{};
+    std::snprintf(description, sizeof(description), "SQF status=%d at %d %.500s", int(status), error, out);
+    trace(description);
+    return false;
+}
+
+// Only formatted LV95 strings from the DLL cross this boundary.
+inline bool update(const char* text, bool stop = false) {
+    const auto now = GetTickCount64();
+    if (busy || (!stop && now < nextUpdate)) return ownsLabel;
+    if (stop && !installed) return false;
+    busy = true;
+    struct Guard { ~Guard() { busy = false; } } guard;
+    nextUpdate = now + 1000;
+    ownsLabel = false;
+    char result[512]{};
+    if (!installed) {
+        if (!execute(menu, result) || std::strcmp(result,"11") != 0) return false;
+        if (!execute(field, result) || std::strcmp(result,"12") != 0) return false;
+        installed = true;
+        trace("Installed footer functions");
+    }
+    char query[512]{};
+    if (std::strpbrk(text, "\"\r\n")) return false;
+    std::snprintf(query, sizeof(query),
+        "if (isNil {uiNamespace getVariable \"CHLV95_update\"}) then {[-1,0,0]} else "
+        "{[%s,\"%s\"] call (uiNamespace getVariable \"CHLV95_update\")}",
+        stop ? "true" : "false", text);
+    if (!execute(query, result)) { installed = false; return false; }
+    int mode = -1, row = -1, id = -1;
+    if (std::sscanf(result, "[%d,%d,%d]", &mode, &row, &id) != 3 || mode < 0) {
+        trace(result);
+        installed = false;
+        return false;
+    }
+    static int lastMode = -1;
+    static std::string sample;
+    static bool moved = false;
+    if (mode != lastMode) { sample.clear(); moved = false; lastMode = mode; }
+    if (mode == 2 && *text && !stop) {
+        if (sample.empty()) sample = text;
+        else if (sample != text) moved = true;
+    }
+    char summary[128]{};
+    std::snprintf(summary, sizeof(summary), "mode=%d row=%d field=%d textVerified=%d changed=%d",
+                  mode, row, id, mode == 2 && !sample.empty(), int(moved));
+    trace(summary);
+    ownsLabel = !stop && (mode == 1 || mode == 2);
+    nextUpdate = now + (mode == 2 ? 40 : mode == 1 ? 100 : 250);
+    if (stop) installed = false;
+    return ownsLabel;
+}
+}

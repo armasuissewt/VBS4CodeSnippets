@@ -1,0 +1,64 @@
+#pragma once
+#include <string>
+
+// Only run when explicitly armed. The file contains no executable input.
+inline void inspectFooter() {
+    static ULONGLONG next = 0;
+    const auto now = GetTickCount64();
+    if (now < next) return;
+    next = now + 500;
+    static const auto deadline = now + 15 * 60 * 1000;
+    static wchar_t folder[MAX_PATH]{};
+    if (!folder[0]) {
+        const DWORD length = GetTempPathW(MAX_PATH, folder);
+        if (!length || length >= MAX_PATH - 48) { next = MAXULONGLONG; return; }
+    }
+    static const std::wstring trialFlag = std::wstring(folder) + L"CHCoordFooter.trial";
+    static const std::wstring inspectFlag = std::wstring(folder) + L"CHCoordFooter.enable";
+    static const bool trial = GetFileAttributesW(trialFlag.c_str()) != INVALID_FILE_ATTRIBUTES;
+    static bool inserted = false;
+    const bool stopping = now > deadline ||
+        GetFileAttributesW((trial ? trialFlag : inspectFlag).c_str()) == INVALID_FILE_ATTRIBUTES;
+    if (stopping && !inserted) { next = MAXULONGLONG; return; }
+    static bool busy = false;
+    if (busy) return;
+    busy = true;
+    static char output[32768];
+    output[0] = 0;
+    int32_t size = sizeof(output) - 1, error = -1;
+    auto* script = Gears::API::ScriptAPIv3();
+    const char* command = R"sqf(@FOOTER_QUERY@)sqf";
+    if (trial) {
+        static const auto makeQuery = [](int phase) {
+            return std::string("call {private [\"_phase\"]; _phase = ") +
+                std::to_string(phase) + R"sqf(;
+@FOOTER_TRIAL@
+})sqf";
+        };
+        static const std::string queries[] = {makeQuery(0), makeQuery(1), makeQuery(2)};
+        command = queries[stopping ? 2 : 1].c_str();
+    }
+    const auto status = script ? script->ExecuteSQF(command, output, &size, &error)
+                               : kAPIResult_ComponentNotReady;
+    if (trial) {
+        if (std::strstr(output, "inserted")) inserted = true;
+
+        if (stopping) next = MAXULONGLONG;
+    }
+    static char previous[32768]{};
+    static int32_t lastStatus = -1;
+    static bool first = true;
+    if (first || lastStatus != status || std::strcmp(previous, output)) {
+        const std::wstring log = std::wstring(folder) + L"CHCoordFooter.log";
+        FILE* file = nullptr;
+        if (!_wfopen_s(&file, log.c_str(), L"a")) {
+            std::fprintf(file, "PID=%lu status=%d size=%d error=%d %s\n",
+                         GetCurrentProcessId(), int(status), size, error, output);
+            std::fclose(file);
+            strcpy_s(previous, output);
+            lastStatus = status;
+            first = false;
+        }
+    }
+    busy = false;
+}

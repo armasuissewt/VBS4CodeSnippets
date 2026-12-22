@@ -1,5 +1,9 @@
 # CHCoordHover
 
+![Swiss Coordinates (LV95) enabled in the 2D editor Status Display with the pointer coordinates in the footer](../rsc/chcoord2d.png)
+
+![LV95 player coordinates displayed in the 3D view](../rsc/chcoord3d.png)
+
 A CMake adaptation of the local CHCoordGui component for VBS4 26.2.
 The original component can remain installed. Its double-click label is
 independent of this component.

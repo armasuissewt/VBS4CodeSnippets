@@ -10,6 +10,7 @@ The snippets are grouped into following categories
 - [dialogs](dialogs.md)
 - [event handlers](eventhandler.md)
 - [models](models.md)
+- [CHCoordHover - Swiss coordinates (LV95)](CHCoordHover/README.md)
 
 Feel free to contribute to this repository and, please, let us know if you discover issues.
 
